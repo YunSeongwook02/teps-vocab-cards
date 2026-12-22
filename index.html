@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TEPS 영단어 플립카드</title>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TEPS 영단어">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f3f1">
+<link rel="stylesheet" href="style.css">
+<script>
+/* 테마 초기화: 저장된 값 → 없으면 시스템 설정. 깜빡임을 막기 위해 head에서 먼저 실행 */
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('teps-theme'); } catch (e) {}
+  if (t !== 'light' && t !== 'dark') t = document.documentElement.getAttribute('data-theme');
+  if (t !== 'light' && t !== 'dark') {
+    t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  }
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
+</head>
+<body class="m-flip">
+
+<header class="top" hidden>
+  <div class="top-in">
+    <div class="top-row">
+      <div class="day-wrap">
+        <button class="day-btn" id="day-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="day-menu">
+          <span class="dn"></span><span class="dt"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="day-menu" id="day-menu" role="listbox" aria-label="DAY 선택" hidden></div>
+      </div>
+      <div class="ctrl">
+        <button class="ibtn" id="btn-search" type="button" aria-label="검색" title="검색">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        </button>
+        <button class="ibtn" id="btn-ko" type="button" aria-label="뜻 가리기" title="뜻 가리기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.5 10.5 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.1-6.1M9.9 4.2A9.6 9.6 0 0 1 12 4c7 0 11 8 11 8a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg>
+        </button>
+        <button class="ibtn" id="btn-all" type="button" aria-label="모두 펼치기" title="모두 펼치기 / 접기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15l5 5 5-5M7 9l5-5 5 5"/></svg>
+        </button>
+        <button class="ibtn" id="btn-theme" type="button" aria-label="다크 모드 전환" title="다크 모드 전환">
+          <svg id="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg id="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mode" role="group" aria-label="학습 방식"><button id="m-flip" type="button" aria-pressed="true">플립카드</button><button id="m-list" type="button" aria-pressed="false">단어장</button></div>
+    <nav class="tabs" id="tabs"></nav>
+  </div>
+</header>
+
+<div id="load"><h1>TEPS 영단어 DAY 01-20</h1><div class="bar"><i id="load-bar"></i></div><p id="load-msg" role="status">단어 3,315개를 불러오는 중입니다.</p>
+<form id="lock" hidden><label for="code">접속 코드</label><input id="code" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx"><button class="btn pri" type="submit">열기</button><p>이 기기에서 한 번만 입력하면 됩니다.</p></form></div>
+
+<section class="flip" id="flip" hidden>
+  <div class="chips" id="secs" role="group" aria-label="단어 구간"></div>
+  <details class="opts" id="opts">
+    <summary><b id="opt-now"></b><span>설정</span></summary>
+    <div class="opts-in">
+      <div><p>카드 방향</p><div class="chips" data-opt="dir"><button class="chip" type="button" data-v="word">단어 → 뜻</button><button class="chip" type="button" data-v="def">뜻 → 단어</button></div></div>
+      <div><p>나올 단어</p><div class="chips" data-opt="pick"><button class="chip" type="button" data-v="left">안 외운 단어</button><button class="chip" type="button" data-v="again">몰라요 누른 단어</button><button class="chip" type="button" data-v="all">모든 단어</button></div></div>
+      <div><p>범위</p><div class="chips" data-opt="span"><button class="chip" type="button" data-v="day">선택한 DAY만</button><button class="chip" type="button" data-v="every">DAY 전체 섞기</button></div></div>
+    </div>
+  </details>
+  <div class="bar" aria-hidden="true"><i id="f-bar"></i></div>
+  <div class="line">
+    <div class="tally"><span>남은 카드 <b id="f-left">0</b></span><span>알아요 <b id="f-know">0</b></span><span>몰라요 <b id="f-again">0</b></span></div>
+    <button class="ghost" id="f-shuffle" type="button">새로 섞기</button>
+  </div>
+  <div class="stage"><div class="fcard" id="card" tabindex="0" role="button" aria-label="카드 뒤집기"><div class="face front" id="front"></div><div class="face back" id="back"></div></div></div>
+  <div class="acts">
+    <button class="btn" id="f-prev" type="button" aria-label="직전 선택 취소하고 이전 카드로">이전</button>
+    <button class="btn no" id="f-no" type="button">몰라요</button>
+    <button class="btn yes" id="f-yes" type="button">알아요</button>
+  </div>
+  <div class="line"><span id="f-total"></span><button class="ghost" id="f-more" type="button">단어장에서 자세히 보기</button></div>
+  <p class="sync">몰라요를 누른 카드는 이번 회차 뒤쪽에 다시 나옵니다.</p>
+  <p class="sync" id="sync" role="status"></p>
+  <details class="opts" id="move">
+    <summary><b>기록 옮기기</b><span>열기</span></summary>
+    <div class="opts-in">
+      <p>외운 기록을 복사해 다른 기기에 붙여 넣으면 두 기록이 합쳐집니다.</p>
+      <button class="btn" id="mv-copy" type="button">이 기기의 기록 복사</button>
+      <textarea id="mv-text" rows="3" aria-label="다른 기기의 기록" placeholder="다른 기기에서 복사한 기록 붙여넣기"></textarea>
+      <button class="btn" id="mv-in" type="button">붙여 넣은 기록 합치기</button>
+      <p id="mv-msg" role="status"></p>
+    </div>
+  </details>
+</section>
+
+<main class="wrap" id="app"></main>
+
+<div class="search" id="search" hidden>
+  <div class="search-in">
+    <div class="search-bar">
+      <input id="q" type="search" placeholder="단어 또는 뜻 검색" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="검색어">
+      <button class="ibtn" id="search-close" type="button" aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="search-hint" id="search-hint">영어 표제어의 일부나 한글 뜻으로 찾습니다. 결과를 누르면 그 DAY의 해당 단어로 이동합니다.</div>
+    <div id="results" role="listbox" aria-label="검색 결과"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
