@@ -436,3 +436,16 @@ body:not(.m-study) #study { display: none; }
 #plan-log b { color: var(--text); }
 #plan-text { width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--rule); background: var(--card); color: var(--text); }
 #plan-text[hidden] { display: none; }
+
+/* ── 읽어주기 ───────────────────────────────── */
+[data-say] { cursor: pointer; }
+.spk { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 44px; height: 44px; margin: -6px 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--accent); }
+.spk:active { background: var(--accent-2); }
+.spk:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.spk svg { width: 21px; height: 21px; }
+.say { display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 32px; }
+.hl .spk { align-self: center; margin: -10px -8px; }
+body.m-flip #btn-sound, body.m-study #btn-sound { display: inline-flex; }
+body.m-list #btn-sound { display: none; }
+.toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 50; margin: 0; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: .9rem; word-break: keep-all; }
+.toast[hidden] { display: none; }

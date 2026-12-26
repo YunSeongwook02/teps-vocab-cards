@@ -129,7 +129,7 @@ function entry(e, opts) {
   const more = relRow('파생', e.deriv) + relRow('유의어', e.syn) + relRow('반의어', e.ant) + pointsBox(e.points) + deepBox(e.deep) + links;
   return `<article class="entry${isFreq ? ' freq' : ''}${opts.open ? ' open' : ''}"${opts.id ? ` id="${opts.id}"` : ''}>
   <div class="head" role="button" tabindex="0" aria-expanded="${opts.open ? 'true' : 'false'}">${isFreq ? '<span class="dot"></span>' : ''}
-    <div class="hl">${e.n ? `<span class="num">${String(e.n).padStart(2, '0')}</span>` : ''}<span class="word">${esc(e.word)}</span>${e.ipa ? `<span class="ipa">[${esc(e.ipa)}]</span>` : ''}</div>
+    <div class="hl">${e.n ? `<span class="num">${String(e.n).padStart(2, '0')}</span>` : ''}<span class="word" data-say="${esc(e.word)}">${esc(e.word)}</span>${e.ipa ? `<span class="ipa">[${esc(e.ipa)}]</span>` : ''}${spkBtn(e)}</div>
     <div class="hr">${e.stars ? stars(e.stars) : ''}${ICON_CHEV}</div>
   </div>
   <div class="senses">${senses}</div>
@@ -452,7 +452,8 @@ function deal() {
 
 const tagOf = c => c.sec === 'f' ? `빈출${c.e.stars ? ' ' + '★'.repeat(c.e.stars) : ''}` : `${c.sec}점`;
 const topRow = (c, side) => `<div class="ftop"><span class="ftag">${esc(tagOf(c))}</span><span>DAY ${esc(c.d.id)} · ${side}</span></div>`;
-const wordHTML = (e, cls) => `<div class="fword ${cls || (e.word.length > 13 ? 'long' : '')}" lang="en">${esc(e.word)}</div>${e.ipa ? `<div class="ipa">[${esc(e.ipa)}]</div>` : ''}`;
+// 앞면의 단어를 누르면 카드가 뒤집히면서 읽는다. 앞면의 스피커는 뜻을 미리 알려 주지 않게 발음만 읽는다
+const wordHTML = (e, cls, front) => `<div class="fword ${cls || (e.word.length > 13 ? 'long' : '')}" lang="en"${front ? '' : ` data-say="${esc(e.word)}"`}>${esc(e.word)}</div><div class="say">${e.ipa ? `<span class="ipa">[${esc(e.ipa)}]</span>` : ''}${spkBtn(e, front)}</div>`;
 const sensesHTML = e => `<div class="fsenses">${e.senses.map(normSense).map(s => `<div class="fs"><span class="fp">${esc(s.pos)}</span><span class="fk">${esc(s.ko)}</span></div>`).join('')}</div>`;
 function exHTML(e) {
   const xs = e.senses.map(normSense).flatMap(s => (s.ex || []).slice(0, 1)).slice(0, 2);
@@ -466,6 +467,7 @@ function setFlip(on, snap) {
   card.classList.toggle('flipped', on);
   if (snap) { void card.offsetWidth; card.classList.remove('snap'); }
   $('front').setAttribute('aria-hidden', on); $('back').setAttribute('aria-hidden', !on);
+  $('front').inert = on; $('back').inert = !on;
 }
 function draw(flipped) {
   const c = S.queue[0], card = $('card');
@@ -479,7 +481,7 @@ function draw(flipped) {
   if (c) {
     card.setAttribute('role', 'button'); card.tabIndex = 0;
     if (O.dir === 'word') {
-      $('front').innerHTML = topRow(c, '단어') + `<div class="fmain">${wordHTML(c.e)}</div><p class="fhint">눌러서 뜻 보기</p>`;
+      $('front').innerHTML = topRow(c, '단어') + `<div class="fmain">${wordHTML(c.e, '', true)}</div><p class="fhint">눌러서 뜻 보기</p>`;
       $('back').innerHTML = topRow(c, '뜻') + `<div class="fmain">${wordHTML(c.e, 'small')}${sensesHTML(c.e)}</div>` + exHTML(c.e);
     } else {
       $('front').innerHTML = topRow(c, '뜻') + `<div class="fmain">${sensesHTML(c.e)}</div><p class="fhint">눌러서 단어 보기</p>`;
@@ -529,6 +531,7 @@ function mark(c, s) {
   return old;
 }
 function answer(kind) {
+  hush();
   const c = S.queue.shift();
   if (!c) return;
   const old = mark(c, kind === 'know' ? 1 : 0);
@@ -544,6 +547,7 @@ function answer(kind) {
   draw(false);
 }
 function undo() {
+  hush();
   const h = S.hist.pop();
   if (!h) return;
   if (h.kind === 'know') S.know--;
@@ -552,7 +556,11 @@ function undo() {
   S.queue.unshift(h.c);
   draw(false);
 }
-function flipCard() { if (S.queue[0]) { setFlip(!S.flipped); saveSession(); } }
+function flipCard() {
+  if (!S.queue[0]) return;
+  setFlip(!S.flipped); saveSession();
+  if (S.flipped && sound) readAloud(S.queue[0]); else hush();
+}
 $('card').addEventListener('click', ev => {
   const b = ev.target.closest('[data-end]');
   if (!b) return flipCard();
@@ -573,6 +581,67 @@ document.addEventListener('keydown', ev => {
   else if (ev.key === 'ArrowLeft' || ev.key === '1') answer('again');
   else if (ev.key === 'Backspace') { ev.preventDefault(); undo(); }
 });
+
+/* ─── 읽어주기 ─────────────────────────────────
+ * data-say="단어"가 붙은 곳을 누르면 영어 발음과 한국어 뜻을 차례로 읽는다. data-en이 있으면 발음만 읽는다.
+ * 기기에 들어 있는 음성(speechSynthesis)을 쓴다. */
+let sound = load('teps-sound', { on: true }).on; // 카드를 뒤집을 때 자동으로 읽을지
+let speaking = [], toastTimer = 0, sayNo = 0;    // speaking: 읽는 도중 브라우저가 지우지 않도록 붙잡아 둔다
+const synth = window.speechSynthesis;
+const VOICES = { en: /samantha|google us english|aria|jenny|zira/i, ko: /yuna|유나|google 한국의|sunhi|heami/i };
+if (synth) synth.getVoices(); // 음성 목록을 미리 불러 둔다
+function toast(t) {
+  $('toast').textContent = t; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4000);
+}
+/* '~를 (차에서) 내려 주다' → '뭐뭐를 차에서 내려 주다'. (= fridge), (-s)처럼 영어가 든 괄호는 읽지 않는다 */
+const JOSA = { 을: '를', 이: '가', 은: '는', 과: '와', 으로: '로' };
+const spoken = ko => ko.replace(/\([^)]*[A-Za-z][^)]*\)/g, ' ').replace(/~\s*(으로|을|이|은|과)(?=[\s,)/부]|$)/g, (m, j) => '~' + JOSA[j]).replace(/~\s*/g, '뭐뭐').replace(/[()[\]]/g, ' ').replace(/[=→]/g, ' ').replace(/[·/;]/g, ', ').replace(/\s+/g, ' ').trim();
+const partsOf = (c, enOnly) => [{ lang: 'en', text: c.e.word.replace(/~/g, 'something').replace(/[()]/g, ' ') }, ...(enOnly ? [] : [{ lang: 'ko', text: c.e.senses.map(normSense).map(s => spoken(s.ko)).join('. ') }])];
+function hush() { sayNo++; if (synth && (synth.speaking || synth.pending)) synth.cancel(); hushOther(); }
+function readAloud(c, enOnly) {
+  hush();
+  const no = sayNo, parts = partsOf(c, enOnly);
+  const has = l => synth.getVoices().some(v => v.lang.toLowerCase().startsWith(l));
+  if (!synth || synth.getVoices().length && !parts.every(p => has(p.lang))) { sayOther(parts); return; }
+  let started = false;
+  const fail = () => { if (no === sayNo && !started) { started = true; synth.cancel(); sayOther(parts); } };
+  speaking = parts.map(p => {
+    const u = new SpeechSynthesisUtterance(p.text), vs = synth.getVoices().filter(v => v.lang.toLowerCase().startsWith(p.lang));
+    u.lang = p.lang === 'en' ? 'en-US' : 'ko-KR';
+    const v = vs.find(x => VOICES[p.lang].test(x.name));
+    if (v) u.voice = v;
+    u.rate = p.lang === 'en' ? 0.9 : 1;
+    u.onstart = () => { started = true; };
+    u.onerror = e => { if (e.error !== 'canceled' && e.error !== 'interrupted') fail(); };
+    return u;
+  });
+  speaking.forEach(u => synth.speak(u));
+  setTimeout(fail, 2500);
+}
+const SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+function spkBtn(e, enOnly) { return `<button class="spk" type="button" data-say="${esc(e.word)}"${enOnly ? ' data-en' : ''} aria-label="${enOnly ? '발음 듣기' : '발음과 뜻 듣기'}">${SPK}</button>`; }
+/* 뜻을 가려 둔 화면에서는 발음만 읽는다 */
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-say]');
+  if (!b || ev.target.closest('.cover:not(.show)')) return;
+  ev.stopPropagation();
+  const li = b.closest('li');
+  readAloud(BYWORD.get(b.dataset.say), 'en' in b.dataset || b.closest('#app') && document.body.classList.contains('hide-ko') || !!(li && li.querySelector('.wm.cover:not(.show)')));
+}, true);
+function drawSound() {
+  const b = $('btn-sound');
+  b.classList.toggle('on', sound); b.setAttribute('aria-pressed', sound);
+}
+$('btn-sound').addEventListener('click', () => {
+  sound = !sound; store('teps-sound', { on: sound }); drawSound();
+  if (!sound) hush();
+  toast(sound ? '카드를 뒤집을 때 발음과 뜻을 읽습니다.' : '카드를 뒤집어도 읽지 않습니다. 단어를 누르면 들을 수 있습니다.');
+});
+drawSound();
+
+function hushOther() {}
+function sayOther() { toast('이 기기에서 쓸 수 있는 영어 또는 한국어 음성이 없습니다.'); }
 
 /* 단계 학습에서 새로 외운 단어를 플립카드의 남은 카드에서 뺀다 */
 function prune() {
@@ -660,7 +729,7 @@ function dueList() { return ALL.filter(due).sort((a, b) => rec(b)[0] - rec(a)[0]
 
 const wordRow = (c, extra, hide) => {
   const x = c.e.senses.map(normSense).flatMap(s => s.ex || [])[0];
-  return `<li data-w="${esc(c.e.word)}"><div class="ww${hide === 'word' ? ' cover' : ''}" lang="en">${esc(c.e.word)}${c.e.ipa ? `<span class="ipa">[${esc(c.e.ipa)}]</span>` : ''}</div>${extra}<div class="wm${hide === 'def' ? ' cover' : ''}">${c.e.senses.map(normSense).map(s => esc(s.ko)).join(' / ')}</div>${x && hide !== 'word' ? `<div class="wx"><span lang="en">${kw(x.en)}</span>${hide === 'def' ? '' : ' ' + esc(x.ko || '')}</div>` : ''}</li>`;
+  return `<li data-w="${esc(c.e.word)}"><div class="ww${hide === 'word' ? ' cover' : ''}" lang="en" data-say="${esc(c.e.word)}">${esc(c.e.word)}${c.e.ipa ? `<span class="ipa">[${esc(c.e.ipa)}]</span>` : ''}${spkBtn(c.e)}</div>${extra}<div class="wm${hide === 'def' ? ' cover' : ''}">${c.e.senses.map(normSense).map(s => esc(s.ko)).join(' / ')}</div>${x && hide !== 'word' ? `<div class="wx"><span lang="en">${kw(x.en)}</span>${hide === 'def' ? '' : ' ' + esc(x.ko || '')}</div>` : ''}</li>`;
 };
 const headHTML = (t, p) => `<div class="st-head"><h2>${t}</h2><p>${p}</p></div>`;
 
@@ -668,8 +737,8 @@ function cardHTML(c, i, n, know) {
   return `<div class="bar" aria-hidden="true"><i style="width:${i / n * 100}%"></i></div>
   <div class="line"><div class="tally"><span><b>${i + 1}</b> / ${n}</span><span>알아요 <b>${know}</b></span><span>몰라요 <b>${i - know}</b></span></div></div>
   <div class="stage"><div class="fcard" id="st-card" tabindex="0" role="button" aria-label="카드 뒤집기">
-    <div class="face front">${topRow(c, '단어')}<div class="fmain">${wordHTML(c.e)}</div><p class="fhint">뜻을 떠올린 다음 눌러서 확인하기</p></div>
-    <div class="face back" aria-hidden="true">${topRow(c, '뜻')}<div class="fmain">${wordHTML(c.e, 'small')}${sensesHTML(c.e)}</div>${exHTML(c.e)}</div>
+    <div class="face front">${topRow(c, '단어')}<div class="fmain">${wordHTML(c.e, '', true)}</div><p class="fhint">뜻을 떠올린 다음 눌러서 확인하기</p></div>
+    <div class="face back" aria-hidden="true" inert>${topRow(c, '뜻')}<div class="fmain">${wordHTML(c.e, 'small')}${sensesHTML(c.e)}</div>${exHTML(c.e)}</div>
   </div></div>
   <div class="acts"><button class="btn" type="button" data-st="undo"${i ? '' : ' disabled'}>이전</button><button class="btn no" type="button" data-st="no" disabled>몰라요</button><button class="btn yes" type="button" data-st="yes" disabled>알아요</button></div>`;
 }
@@ -736,11 +805,15 @@ function flipStudy() {
   stFlipped = !stFlipped;
   card.classList.toggle('flipped', stFlipped);
   card.querySelector('.front').setAttribute('aria-hidden', stFlipped); card.querySelector('.back').setAttribute('aria-hidden', !stFlipped);
+  card.querySelector('.front').inert = stFlipped; card.querySelector('.back').inert = !stFlipped;
+  const c = review ? review.list[review.r.length] : BYWORD.get(sess().list[sess().r.length]);
+  if (stFlipped && sound) readAloud(c); else hush();
   // 뜻을 확인한 뒤에만 답할 수 있다
   document.querySelectorAll('[data-st="no"], [data-st="yes"]').forEach(b => { b.disabled = false; });
 }
 function startReview() { review = { list: dueList().slice(0, BATCH), r: [] }; drawStudy(); window.scrollTo(0, 0); }
 function studyAct(act) {
+  hush();
   const s = sess();
   if (act === 'start') setSess({ step: 'scan', list: ALL.filter(c => c.d === cur).map(c => c.e.word), r: [], d: [] });
   else if (act === 'again') {
