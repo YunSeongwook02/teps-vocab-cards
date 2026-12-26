@@ -55,7 +55,7 @@
         </button>
       </div>
     </div>
-    <div class="mode" role="group" aria-label="학습 방식"><button id="m-flip" type="button" aria-pressed="true">플립카드</button><button id="m-list" type="button" aria-pressed="false">단어장</button></div>
+    <div class="mode three" role="group" aria-label="학습 방식"><button id="m-flip" type="button" aria-pressed="true">플립카드</button><button id="m-study" type="button" aria-pressed="false">단계 학습</button><button id="m-list" type="button" aria-pressed="false">단어장</button></div>
     <nav class="tabs" id="tabs"></nav>
   </div>
 </header>
@@ -95,6 +95,18 @@
       <textarea id="mv-text" rows="3" aria-label="다른 기기의 기록" placeholder="다른 기기에서 복사한 기록 붙여넣기"></textarea>
       <button class="btn" id="mv-in" type="button">붙여 넣은 기록 합치기</button>
       <p id="mv-msg" role="status"></p>
+    </div>
+  </details>
+</section>
+<section class="flip" id="study" hidden>
+  <div class="due" id="due" hidden><div><b id="due-n"></b><span>날짜가 된 단어를 다시 확인합니다.</span></div><button class="btn pri" id="due-go" type="button">복습 시작</button></div>
+  <ol class="steps" id="steps" aria-label="오늘의 학습 단계"></ol>
+  <div id="st-body"></div>
+  <details class="opts" id="wrong">
+    <summary><b>틀린 단어 모음</b><span id="wrong-n"></span></summary>
+    <div class="opts-in">
+      <div class="chips" id="wrong-f" role="group" aria-label="틀린 횟수"><button class="chip" type="button" data-v="3" aria-pressed="true">3회 이상</button><button class="chip" type="button" data-v="2" aria-pressed="false">2회</button><button class="chip" type="button" data-v="1" aria-pressed="false">1회</button></div>
+      <div id="wrong-list"></div>
     </div>
   </details>
 </section>

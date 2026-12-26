@@ -202,6 +202,7 @@ function goDay(id, keepScroll) {
   if (!d) return;
   if (mode === 'list') renderDay(d); else setDay(d);
   if (O.span === 'day') deal(); else saveSession();
+  review = null; cover = ''; drawStudy();
   if (!keepScroll) window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -573,40 +574,256 @@ document.addEventListener('keydown', ev => {
   else if (ev.key === 'Backspace') { ev.preventDefault(); undo(); }
 });
 
-/* 플립카드 / 단어장 전환 */
+/* 단계 학습에서 새로 외운 단어를 플립카드의 남은 카드에서 뺀다 */
+function prune() {
+  if (O.pick === 'all') return;
+  const n = S.queue.length;
+  S.queue = S.queue.filter(picked);
+  if (S.queue.length !== n) draw(false);
+}
+
+/* 플립카드 / 단계 학습 / 단어장 전환 */
 let shown = null; // 단어장에 지금 그려져 있는 DAY
 function setMode(m) {
   mode = m;
-  document.body.classList.toggle('m-flip', m === 'flip'); document.body.classList.toggle('m-list', m === 'list');
-  $('m-flip').setAttribute('aria-pressed', m === 'flip'); $('m-list').setAttribute('aria-pressed', m === 'list');
+  document.body.classList.toggle('m-flip', m === 'flip'); document.body.classList.toggle('m-list', m === 'list'); document.body.classList.toggle('m-study', m === 'study');
+  $('m-flip').setAttribute('aria-pressed', m === 'flip'); $('m-list').setAttribute('aria-pressed', m === 'list'); $('m-study').setAttribute('aria-pressed', m === 'study');
   store('teps-mode', m);
   if (m === 'list' && shown !== cur) renderDay(cur);
+  if (m === 'study') { review = null; drawStudy(); }
+  if (m === 'flip') prune();
   measureTop();
 }
 $('m-flip').addEventListener('click', () => { setMode('flip'); window.scrollTo(0, 0); });
+$('m-study').addEventListener('click', () => { setMode('study'); window.scrollTo(0, 0); });
 $('m-list').addEventListener('click', () => { setMode('list'); window.scrollTo(0, 0); });
+
+
+/* ─── 단계 학습 ─────────────────────────────────
+ * DAY 하나를 훑기 → 쓰기 → 테스트 1 → 쓰기 → 테스트 2 순서로 외우고, 끝난 단어는 날짜 간격을 두고 복습한다.
+ * study[DAY][단어] = [틀린 횟수, 복습 단계, 복습 날짜(일 번호, 0이면 졸업), 저장 시각]
+ * study[DAY]['#session'] = [{ step, list, r, d }, 저장 시각]  (r: 카드별 결과 1/0, d: 써 본 단어) */
+const study = load('teps-study', {});
+const GAPS = [1, 3, 7, 14, 30];        // 복습 간격(일)
+const BATCH = 50;                      // 복습 한 번에 나오는 최대 단어 수
+const STEPS = [['scan', '훑기'], ['write1', '쓰기'], ['test1', '테스트 1'], ['write2', '쓰기'], ['test2', '테스트 2']];
+const TITLE = {
+  scan: ['전체 단어 훑기', '뜻을 먼저 머릿속으로 말해 보고 카드를 뒤집으세요. 바로 떠오르지 않았다면 몰라요입니다.'],
+  write1: ['모르는 단어 쓰기', '한두 번 보고 쓴 다음, 단어를 가리고 뜻만 보면서 떠올려 써 보세요.'],
+  test1: ['테스트 1', '틀리면 2회 틀린 단어가 됩니다.'],
+  write2: ['2회 틀린 단어 쓰기', '예문까지 같이 읽고, 단어를 가린 채 다시 떠올려 써 보세요.'],
+  test2: ['테스트 2', '여기서도 틀리면 3회 틀린 단어로 따로 모아 둡니다.']
+};
+const today = () => { const d = new Date(); return Math.floor((d - d.getTimezoneOffset() * 60000) / 86400000); };
+const BYWORD = new Map(ALL.map(c => [c.e.word, c]));
+const rec = c => (study[c.d.id] || {})[c.e.word];
+const due = c => { const r = rec(c); return r && r[2] > 0 && r[2] <= today(); };
+let review = null, stFlipped = false, cover = '', wrongN = 3;
+
+function setRec(c, miss, box, day) {
+  (study[c.d.id] || (study[c.d.id] = {}))[c.e.word] = [miss, box, day, Date.now()];
+  touched('study-' + c.d.id, c.e.word);
+}
+const sess = () => ((study[cur.id] || {})['#session'] || [null])[0];
+function setSess(s) {
+  (study[cur.id] || (study[cur.id] = {}))['#session'] = [s, Date.now()];
+  store('teps-study', study);
+  touched('study-' + cur.id, '#session');
+}
+const words = list => list.map(w => BYWORD.get(w)).filter(Boolean);
+const missed = s => s.list.filter((w, i) => s.r[i] === 0);
+
+/* 한 단계를 끝낼 때 틀린 횟수와 첫 복습 날짜를 적는다 */
+function finish(s) {
+  const n = { scan: 1, test1: 2, test2: 3 }[s.step];
+  s.list.forEach((w, i) => {
+    const c = BYWORD.get(w), ok = s.r[i] === 1;
+    if (ok) setRec(c, n - 1, s.step === 'scan' ? 2 : 0, today() + (s.step === 'scan' ? GAPS[2] : GAPS[0]));
+    else setRec(c, n, 0, s.step === 'test2' ? today() + GAPS[0] : 0);
+    mark(c, ok ? 1 : 0);
+  });
+  const miss = missed(s);
+  const next = !miss.length || s.step === 'test2' ? 'done' : { scan: 'write1', test1: 'write2' }[s.step];
+  setSess({ step: next, list: miss, r: [], d: [] });
+}
+/* 복습: 맞히면 다음 간격으로, 틀리면 횟수를 더하고 내일 다시 */
+function reviewed(c, ok) {
+  const [miss, box] = rec(c);
+  if (!ok) setRec(c, miss + 1, 0, today() + GAPS[0]);
+  else if (miss === 0 || box + 1 >= GAPS.length) setRec(c, miss, GAPS.length, 0);
+  else setRec(c, miss, box + 1, today() + GAPS[box + 1]);
+  mark(c, ok ? 1 : 0);
+  store('teps-study', study);
+}
+function dueList() { return ALL.filter(due).sort((a, b) => rec(b)[0] - rec(a)[0] || rec(a)[2] - rec(b)[2]); }
+
+const wordRow = (c, extra, hide) => {
+  const x = c.e.senses.map(normSense).flatMap(s => s.ex || [])[0];
+  return `<li data-w="${esc(c.e.word)}"><div class="ww${hide === 'word' ? ' cover' : ''}" lang="en">${esc(c.e.word)}${c.e.ipa ? `<span class="ipa">[${esc(c.e.ipa)}]</span>` : ''}</div>${extra}<div class="wm${hide === 'def' ? ' cover' : ''}">${c.e.senses.map(normSense).map(s => esc(s.ko)).join(' / ')}</div>${x && hide !== 'word' ? `<div class="wx"><span lang="en">${kw(x.en)}</span>${hide === 'def' ? '' : ' ' + esc(x.ko || '')}</div>` : ''}</li>`;
+};
+const headHTML = (t, p) => `<div class="st-head"><h2>${t}</h2><p>${p}</p></div>`;
+
+function cardHTML(c, i, n, know) {
+  return `<div class="bar" aria-hidden="true"><i style="width:${i / n * 100}%"></i></div>
+  <div class="line"><div class="tally"><span><b>${i + 1}</b> / ${n}</span><span>알아요 <b>${know}</b></span><span>몰라요 <b>${i - know}</b></span></div></div>
+  <div class="stage"><div class="fcard" id="st-card" tabindex="0" role="button" aria-label="카드 뒤집기">
+    <div class="face front">${topRow(c, '단어')}<div class="fmain">${wordHTML(c.e)}</div><p class="fhint">뜻을 떠올린 다음 눌러서 확인하기</p></div>
+    <div class="face back" aria-hidden="true">${topRow(c, '뜻')}<div class="fmain">${wordHTML(c.e, 'small')}${sensesHTML(c.e)}</div>${exHTML(c.e)}</div>
+  </div></div>
+  <div class="acts"><button class="btn" type="button" data-st="undo"${i ? '' : ' disabled'}>이전</button><button class="btn no" type="button" data-st="no" disabled>몰라요</button><button class="btn yes" type="button" data-st="yes" disabled>알아요</button></div>`;
+}
+function drawStudy() {
+  if (mode !== 'study') return;
+  stFlipped = false;
+  const s = sess(), body = $('st-body'), pool = ALL.filter(c => c.d === cur), at = s ? STEPS.findIndex(x => x[0] === s.step) : -1;
+  $('steps').hidden = !!review;
+  $('steps').innerHTML = STEPS.map(([k, t], i) => `<li class="${s && (s.step === 'done' || i < at) ? 'past' : i === at ? 'now' : ''}"${i === at ? ' aria-current="step"' : ''}>${t}</li>`).join('');
+  const n = dueList().length;
+  $('due').hidden = !n || !!review;
+  $('due-n').textContent = `오늘 복습할 단어 ${n}개`;
+  if (review) drawReview(body);
+  else if (!s) {
+    body.innerHTML = headHTML(`DAY ${esc(cur.id)} 시작하기`, `단어 ${pool.length}개를 훑어 모르는 단어를 고르고, 책에 써 본 다음 테스트합니다. 중간에 닫아도 이어서 할 수 있습니다.`) +
+      `<div class="acts one"><button class="btn pri" type="button" data-st="start">훑기 시작</button></div>`;
+  } else if (s.step === 'done') {
+    const c = [0, 0, 0, 0], left = [];
+    pool.forEach(x => { const r = rec(x); if (r) { c[Math.min(3, r[0])]++; if (r[2] > 0) left.push(r[2]); } });
+    const nx = left.length ? Math.max(0, Math.min(...left) - today()) : -1, sum = Math.max(1, c[0] + c[1] + c[2] + c[3]);
+    const hard = pool.filter(x => rec(x) && rec(x)[0] >= 3);
+    body.innerHTML = headHTML(`DAY ${esc(cur.id)} 학습을 마쳤습니다`, nx < 0 ? '이 DAY의 복습까지 모두 끝났습니다.' : nx === 0 ? '오늘 복습할 단어가 있습니다.' : `다음 복습은 ${nx === 1 ? '내일' : nx + '일 뒤'}입니다. 그날 이 화면 위쪽에 복습이 나타납니다.`) +
+      `<div class="sum">${[['처음부터 앎', 0], ['1회 틀림', 1], ['2회 틀림', 2], ['3회 이상 틀림', 3]].map(([t, i]) => `<div><span>${t}</span><i style="width:${c[i] / sum * 100}%"></i><b>${c[i]}</b></div>`).join('')}</div>` +
+      (hard.length ? `<ul class="wl">${hard.map(x => wordRow(x, `<span class="wn">${rec(x)[0]}회</span>`)).join('')}</ul>` : '') +
+      `<div class="line"><span></span><button class="ghost" type="button" data-st="again">이 DAY 처음부터 다시 하기</button></div>`;
+  } else if (s.step.startsWith('write')) {
+    const list = words(s.list), done = new Set(s.d);
+    body.innerHTML = headHTML(`${TITLE[s.step][0]} ${list.length}개`, TITLE[s.step][1]) +
+      `<div class="chips" role="group" aria-label="가리기">${[['', '모두 보기'], ['word', '단어 가리기'], ['def', '뜻 가리기']].map(([v, t]) => `<button class="chip" type="button" data-cover="${v}" aria-pressed="${cover === v}">${t}</button>`).join('')}</div>
+      <ul class="wl">${list.map(c => wordRow(c, `<button class="tick" type="button" aria-pressed="${done.has(c.e.word)}">썼어요</button>`, cover)).join('')}</ul>
+      <p class="sync">쓴 직후보다 10분 이상 쉬었다가 테스트해야 정말 외웠는지 알 수 있습니다.</p>
+      <div class="acts two"><button class="btn" type="button" data-st="undo">이전</button><button class="btn pri" type="button" data-st="test">테스트 시작 (<span id="st-d">${done.size}</span>/${list.length} 씀)</button></div>`;
+  } else {
+    body.innerHTML = headHTML(...TITLE[s.step]) + cardHTML(BYWORD.get(s.list[s.r.length]), s.r.length, s.list.length, s.r.filter(Boolean).length);
+  }
+  drawWrong();
+}
+function drawReview(body) {
+  const i = review.r.length, n = review.list.length;
+  if (i < n) {
+    body.innerHTML = headHTML('오늘의 복습', '맞히면 다음 복습이 더 뒤로 가고, 틀리면 내일 다시 나옵니다.') + cardHTML(review.list[i], i, n, review.r.filter(x => x.ok).length);
+    return;
+  }
+  const bad = review.r.filter(x => !x.ok).map(x => x.c), more = dueList().length;
+  body.innerHTML = headHTML('복습을 마쳤습니다', bad.length ? `틀린 단어 ${bad.length}개를 책에 써 보세요. 내일 다시 나옵니다.` : `${n}개를 모두 맞혔습니다.`) +
+    (bad.length ? `<ul class="wl">${bad.map(c => wordRow(c, `<span class="wn">${rec(c)[0]}회</span>`)).join('')}</ul>` : '') +
+    `<div class="acts two"><button class="btn" type="button" data-st="undo">이전</button>${more ? `<button class="btn pri" type="button" data-st="more">남은 ${more}개 이어서 복습</button>` : '<button class="btn pri" type="button" data-st="close">DAY 학습으로 돌아가기</button>'}</div>`;
+}
+function drawWrong() {
+  const count = ALL.filter(c => rec(c) && rec(c)[0] >= 3).length;
+  $('wrong-n').textContent = `3회 이상 ${count}개`;
+  if (!$('wrong').open) return;
+  $('wrong-f').querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === wrongN));
+  const list = ALL.filter(c => { const r = rec(c); return r && (wrongN === 3 ? r[0] >= 3 : r[0] === wrongN); });
+  $('wrong-list').innerHTML = list.length ? `<ul class="wl">${list.map(c => wordRow(c, `<span class="wn">DAY ${esc(c.d.id)} · ${rec(c)[0]}회${rec(c)[1] >= GAPS.length ? ' · 복습 끝' : ''}</span>`)).join('')}</ul>` : '<p>해당하는 단어가 없습니다.</p>';
+}
+$('wrong').addEventListener('toggle', drawWrong);
+$('wrong-f').addEventListener('click', ev => { const b = ev.target.closest('.chip'); if (b) { wrongN = +b.dataset.v; drawWrong(); } });
+
+function flipStudy() {
+  const card = $('st-card');
+  if (!card) return;
+  stFlipped = !stFlipped;
+  card.classList.toggle('flipped', stFlipped);
+  card.querySelector('.front').setAttribute('aria-hidden', stFlipped); card.querySelector('.back').setAttribute('aria-hidden', !stFlipped);
+  // 뜻을 확인한 뒤에만 답할 수 있다
+  document.querySelectorAll('[data-st="no"], [data-st="yes"]').forEach(b => { b.disabled = false; });
+}
+function startReview() { review = { list: dueList().slice(0, BATCH), r: [] }; drawStudy(); window.scrollTo(0, 0); }
+function studyAct(act) {
+  const s = sess();
+  if (act === 'start') setSess({ step: 'scan', list: ALL.filter(c => c.d === cur).map(c => c.e.word), r: [], d: [] });
+  else if (act === 'again') {
+    const b = document.querySelector('[data-st="again"]');
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '한 번 더 누르면 틀린 횟수를 새로 셉니다'; return; }
+    setSess(null);
+  } else if (act === 'more') { startReview(); return; }
+  else if (act === 'close') review = null;
+  else if (act === 'test') { cover = ''; setSess({ step: s.step === 'write1' ? 'test1' : 'test2', list: shuffle(s.list.slice()), r: [], d: [] }); }
+  else if (act === 'yes' || act === 'no') {
+    const ok = act === 'yes';
+    if (review) { const c = review.list[review.r.length]; review.r.push({ c, ok, old: rec(c), was: stateOf(c) }); reviewed(c, ok); }
+    else {
+      const t = { ...s, r: [...s.r, ok ? 1 : 0] };
+      if (t.r.length < t.list.length) setSess(t); else finish(t);
+    }
+  } else if (act === 'undo') {
+    if (review) {
+      const h = review.r.pop();
+      if (h) { setRec(h.c, h.old[0], h.old[1], h.old[2]); mark(h.c, h.was); store('teps-study', study); }
+    } else if (s.step === 'write1' || s.step === 'write2') {
+      // 바로 앞 단계의 마지막 카드로 돌아간다
+      const prev = s.step === 'write1' ? 1 : 2;
+      const pool = ALL.filter(c => c.d === cur && rec(c) && (prev === 1 || rec(c)[0] >= 1)).map(c => c.e.word);
+      const miss = new Set(s.list), last = s.list[s.list.length - 1], rest = pool.filter(w => w !== last);
+      setSess({ step: prev === 1 ? 'scan' : 'test1', list: [...rest, last], r: rest.map(w => miss.has(w) ? 0 : 1), d: [] });
+    } else setSess({ ...s, r: s.r.slice(0, -1) });
+  }
+  const step = (sess() || {}).step;
+  drawStudy();
+  if (!s || s.step !== step || review === null && act === 'close') window.scrollTo(0, 0);
+}
+$('due-go').addEventListener('click', startReview);
+$('study').addEventListener('click', ev => {
+  const a = ev.target.closest('[data-st]'), cv = ev.target.closest('[data-cover]'), tick = ev.target.closest('.tick'), hid = ev.target.closest('.cover');
+  if (a) studyAct(a.dataset.st);
+  else if (cv) { cover = cv.dataset.cover; drawStudy(); }
+  else if (tick) {
+    const s = sess(), w = tick.closest('li').dataset.w, d = s.d.includes(w) ? s.d.filter(x => x !== w) : [...s.d, w];
+    setSess({ ...s, d }); tick.setAttribute('aria-pressed', d.includes(w)); $('st-d').textContent = d.length;
+  } else if (hid) hid.classList.toggle('show');
+  else if (ev.target.closest('#st-card')) flipStudy();
+});
+document.addEventListener('keydown', ev => {
+  if (mode !== 'study' || !$('st-card') || !searchEl.hidden || !dayMenu.hidden || ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat) return;
+  const yes = document.querySelector('[data-st="yes"]');
+  if ((ev.key === ' ' || ev.key === 'Enter') && !ev.target.closest('button, summary, a, input, textarea')) { ev.preventDefault(); flipStudy(); }
+  else if ((ev.key === 'ArrowRight' || ev.key === '2') && !yes.disabled) studyAct('yes');
+  else if ((ev.key === 'ArrowLeft' || ev.key === '1') && !yes.disabled) studyAct('no');
+  else if (ev.key === 'Backspace') { ev.preventDefault(); if (!document.querySelector('[data-st="undo"]').disabled) studyAct('undo'); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('st-card')) drawStudy(); });
+
+function touched() {} // 이 판은 기록을 기기에만 저장하므로 올릴 곳이 없다
 
 /* ─── 기록 저장 · 옮기기 ─────────────────────── */
 $('sync').textContent = '외운 기록은 이 기기에 저장됩니다.';
 const mvMsg = t => { $('mv-msg').textContent = t; };
 $('mv-copy').addEventListener('click', async () => {
-  const text = 'TEPS1:' + JSON.stringify(marks);
+  const text = 'TEPS2:' + JSON.stringify({ marks, study });
   try { await navigator.clipboard.writeText(text); mvMsg('복사했습니다. 다른 기기의 "기록 옮기기"에 붙여 넣으세요.'); }
   catch (e) { $('mv-text').value = text; $('mv-text').select(); mvMsg('아래 칸의 글자를 직접 복사해 주세요.'); }
 });
 $('mv-in').addEventListener('click', () => {
   let got;
-  try { got = JSON.parse($('mv-text').value.trim().replace(/^TEPS1:/, '')); } catch (e) { got = null; }
+  try { got = JSON.parse($('mv-text').value.trim().replace(/^TEPS\d:/, '')); } catch (e) { got = null; }
+  if (got && !got.marks) got = { marks: got, study: {} }; // 이전 형식(TEPS1)
   if (!got || typeof got !== 'object') { mvMsg('기록을 읽지 못했습니다. 복사한 글자 전체를 붙여 넣어 주세요.'); return; }
   let n = 0;
   for (const c of ALL) {
-    const r = (got[c.d.id] || {})[c.e.word], day = marks[c.d.id] || (marks[c.d.id] = {}), mine = day[c.e.word];
+    const r = (got.marks[c.d.id] || {})[c.e.word], day = marks[c.d.id] || (marks[c.d.id] = {}), mine = day[c.e.word];
     if (Array.isArray(r) && [1, 0, -1].includes(r[0]) && Number.isFinite(r[1]) && (!mine || r[1] > mine[1])) { day[c.e.word] = [r[0], r[1]]; n++; }
+    const q = ((got.study || {})[c.d.id] || {})[c.e.word], old = rec(c);
+    if (Array.isArray(q) && q.length === 4 && q.every(Number.isFinite) && (!old || q[3] > old[3])) { (study[c.d.id] || (study[c.d.id] = {}))[c.e.word] = q; n++; }
   }
+  for (const d of DAYS) {
+    const q = ((got.study || {})[d.id] || {})['#session'], old = (study[d.id] || {})['#session'];
+    const s = Array.isArray(q) && q[0];
+    if (s && Number.isFinite(q[1]) && (!old || q[1] > old[1]) && ['scan', 'write1', 'test1', 'write2', 'test2', 'done'].includes(s.step) && [s.list, s.r, s.d].every(Array.isArray) && s.list.every(w => BYWORD.has(w))) { (study[d.id] || (study[d.id] = {}))['#session'] = q; n++; }
+  }
+  store('teps-study', study);
   store('teps-marks', marks);
   $('mv-text').value = '';
   if (n) deal();
-  mvMsg(n ? `단어 ${n}개의 기록을 합쳤습니다.` : '새로 합칠 기록이 없습니다.');
+  mvMsg(n ? `기록 ${n}건을 합쳤습니다.` : '새로 합칠 기록이 없습니다.');
 });
 
 /* ─── 시작: 마지막으로 보던 DAY와 화면 ────────── */
@@ -615,6 +832,8 @@ try { savedDay = localStorage.getItem('teps-day'); } catch (e) {}
 setDay(DAYS.find(x => x.id === savedDay) || DAYS[0]);
 drawOpts();
 $('load').hidden = true; $('flip').hidden = false; document.querySelector('.top').hidden = false;
-setMode(load('teps-mode', 'flip') === 'list' ? 'list' : 'flip');
+const savedMode = load('teps-mode', 'flip');
 if (!restoreSession()) deal();
+$('study').hidden = false;
+setMode(['list', 'study'].includes(savedMode) ? savedMode : 'flip');
 }
