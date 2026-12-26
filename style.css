@@ -424,3 +424,15 @@ body:not(.m-study) #study { display: none; }
 .sum i { display: block; height: 10px; min-width: 2px; border-radius: 5px; background: var(--accent); }
 .sum b { text-align: right; font-variant-numeric: tabular-nums; }
 .acts.one { grid-template-columns: 1fr; } .acts.two { grid-template-columns: auto 1fr; }
+
+/* ── 복습 일정 ──────────────────────────────── */
+.pd { border-top: 1px solid var(--rule); }
+.pd:first-child { border-top: 0; }
+.opts .pd summary { padding: 0; }
+.opts-in .pd p { margin: 0 0 10px; font-size: .92rem; line-height: 1.7; color: var(--text); }
+.pd p b { display: block; font-size: .82rem; color: var(--text-2); }
+.pd small { color: var(--accent); font-weight: 700; }
+#plan-log { display: grid; gap: 3px; font-size: .86rem; color: var(--text-2); }
+#plan-log b { color: var(--text); }
+#plan-text { width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--rule); background: var(--card); color: var(--text); }
+#plan-text[hidden] { display: none; }

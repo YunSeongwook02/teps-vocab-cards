@@ -626,6 +626,7 @@ function setRec(c, miss, box, day) {
 }
 const sess = () => ((study[cur.id] || {})['#session'] || [null])[0];
 function setSess(s) {
+  if (s && !s.on) s.on = (sess() || {}).on || today(); // 이 DAY를 공부하기 시작한 날
   (study[cur.id] || (study[cur.id] = {}))['#session'] = [s, Date.now()];
   store('teps-study', study);
   touched('study-' + cur.id, '#session');
@@ -705,6 +706,7 @@ function drawStudy() {
     body.innerHTML = headHTML(...TITLE[s.step]) + cardHTML(BYWORD.get(s.list[s.r.length]), s.r.length, s.list.length, s.r.filter(Boolean).length);
   }
   drawWrong();
+  drawPlan();
 }
 function drawReview(body) {
   const i = review.r.length, n = review.list.length;
@@ -791,6 +793,60 @@ document.addEventListener('keydown', ev => {
   else if (ev.key === 'Backspace') { ev.preventDefault(); if (!document.querySelector('[data-st="undo"]').disabled) studyAct('undo'); }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('st-card')) drawStudy(); });
+
+/* ─── 복습 일정 ─────────────────────────────────
+ * 언제 어떤 단어를 다시 볼지 날짜별로 보여 주고, Claude Duet 같은 비서에게 넘길 수 있게 글로 만든다. */
+const dateOf = n => new Date(n * 86400000); // 일 번호는 현지 날짜 기준이므로 UTC 값으로 읽는다
+const isoDay = n => dateOf(n).toISOString().slice(0, 10);
+const koDay = n => { const d = dateOf(n); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${'일월화수목금토'[d.getUTCDay()]})`; };
+const koOf = c => c.e.senses.map(normSense).map(s => s.ko).join(' / ');
+/* { 일 번호: [단어 카드] }. 지난 복습은 오늘로 모으고, 많이 틀린 단어를 앞에 둔다 */
+function schedule() {
+  const by = {}, now = today();
+  ALL.forEach(c => { const r = rec(c); if (r && r[2] > 0) (by[Math.max(now, r[2])] || (by[Math.max(now, r[2])] = [])).push(c); });
+  Object.values(by).forEach(l => l.sort((a, b) => rec(b)[0] - rec(a)[0]));
+  return by;
+}
+/* 공부를 시작한 날짜별 DAY */
+function studied() {
+  return DAYS.map(d => ({ d, s: ((study[d.id] || {})['#session'] || [null])[0] })).filter(x => x.s && x.s.on)
+    .map(({ d, s }) => ({ d, on: s.on, done: s.step === 'done', wrong: ALL.filter(c => c.d === d && rec(c) && rec(c)[0] > 0).length }))
+    .sort((a, b) => a.on - b.on || a.d.id.localeCompare(b.d.id));
+}
+const daysIn = list => DAYS.map(d => [d, list.filter(c => c.d === d)]).filter(x => x[1].length);
+function drawPlan() {
+  const by = schedule(), dates = Object.keys(by).map(Number).sort((a, b) => a - b), now = today();
+  $('plan-n').textContent = dates.length ? `다음 ${dates[0] === now ? '오늘' : dates[0] === now + 1 ? '내일' : koDay(dates[0])}` : '';
+  if (!$('plan').open) return;
+  const word = c => `<span lang="en">${esc(c.e.word)}</span>${rec(c)[0] ? ` <small>${rec(c)[0]}회</small>` : ''}`;
+  $('plan-list').innerHTML = dates.length ? dates.map(n => `<details class="pd"${n === dates[0] ? ' open' : ''}><summary><b>${n === now ? '오늘 ' : ''}${koDay(n)}</b><span>${by[n].length}개</span></summary>${daysIn(by[n]).map(([d, l]) => `<p><b>DAY ${esc(d.id)} ${esc(d.topic)}</b> ${l.map(word).join(', ')}</p>`).join('')}</details>`).join('')
+    : '<p>아직 예정된 복습이 없습니다. DAY 하나를 테스트까지 마치면 날짜가 정해집니다.</p>';
+  const log = studied();
+  $('plan-log').innerHTML = log.length ? `<b>공부한 날</b>${log.map(x => `<span>${koDay(x.on)} · DAY ${esc(x.d.id)} ${esc(x.d.topic)} · 틀린 단어 ${x.wrong}개${x.done ? '' : ' · 진행 중'}</span>`).join('')}` : '';
+}
+/* 비서에게 붙여 넣을 글: 앞으로 30일치 */
+function planText() {
+  const by = schedule(), dates = Object.keys(by).map(Number).sort((a, b) => a - b).filter(n => n <= today() + 30);
+  const lines = [`[TEPS 영단어 복습 일정, ${isoDay(today())} 기준]`, '매일 아침, 그날 날짜에 적힌 단어를 복습하라고 알려 줘. 틀린 횟수가 많은 단어부터 보여 주고, 적힌 단어가 없는 날에는 알리지 마. 새 일정을 붙여 넣으면 이전 일정은 버리고 새것만 써.', ''];
+  studied().forEach(x => lines.push(`공부한 날 ${isoDay(x.on)}: DAY ${x.d.id} ${x.d.topic}, 틀린 단어 ${x.wrong}개`));
+  for (const n of dates) {
+    const miss = by[n].filter(c => rec(c)[0] > 0), ok = by[n].filter(c => rec(c)[0] === 0);
+    lines.push('', `■ ${isoDay(n)} 복습 ${by[n].length}개`);
+    miss.forEach(c => lines.push(`- ${c.e.word} (DAY ${c.d.id}, ${rec(c)[0]}회 틀림): ${koOf(c)}`));
+    if (ok.length) lines.push(`- 처음부터 알던 단어 확인 ${ok.length}개: ${daysIn(ok).map(([d, l]) => `DAY ${d.id} ${l.length}개`).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+async function copyPlan(text, done) {
+  const box = $('plan-text');
+  try { await navigator.clipboard.writeText(text); box.hidden = true; $('plan-msg').textContent = done; }
+  catch (e) { box.hidden = false; box.value = text; box.select(); $('plan-msg').textContent = '아래 칸의 글자를 직접 복사해 주세요.'; }
+}
+$('plan').addEventListener('toggle', drawPlan);
+$('plan-copy').addEventListener('click', () => {
+  if (!Object.keys(schedule()).length) { $('plan-msg').textContent = '아직 예정된 복습이 없습니다.'; return; }
+  copyPlan(planText(), '일정을 복사했습니다. Claude Duet 대화창에 붙여 넣으세요.');
+});
 
 function touched() {} // 이 판은 기록을 기기에만 저장하므로 올릴 곳이 없다
 
