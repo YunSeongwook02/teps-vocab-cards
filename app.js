@@ -602,10 +602,13 @@ function hush() { sayNo++; if (synth && (synth.speaking || synth.pending)) synth
 function readAloud(c, enOnly) {
   hush();
   const no = sayNo, parts = partsOf(c, enOnly);
-  const has = l => synth.getVoices().some(v => v.lang.toLowerCase().startsWith(l));
-  if (!synth || synth.getVoices().length && !parts.every(p => has(p.lang))) { sayOther(parts); return; }
+  if (!synth || synth.getVoices().length && !parts.every(p => hasVoice(p.lang))) { sayOther(parts, no); return; }
+  sayDevice(parts, no);
+}
+const hasVoice = l => !!synth && synth.getVoices().some(v => v.lang.toLowerCase().startsWith(l));
+function sayDevice(parts, no) {
   let started = false;
-  const fail = () => { if (no === sayNo && !started) { started = true; synth.cancel(); sayOther(parts); } };
+  const fail = () => { if (no === sayNo && !started) { started = true; synth.cancel(); sayOther(parts, no); } };
   speaking = parts.map(p => {
     const u = new SpeechSynthesisUtterance(p.text), vs = synth.getVoices().filter(v => v.lang.toLowerCase().startsWith(p.lang));
     u.lang = p.lang === 'en' ? 'en-US' : 'ko-KR';
@@ -618,6 +621,13 @@ function readAloud(c, enOnly) {
   });
   speaking.forEach(u => synth.speak(u));
   setTimeout(fail, 2500);
+}
+/* 다른 음성도 없을 때: 기기에 있는 언어만이라도 읽고, 들을 수 있는 방법을 알려 준다 */
+function noVoice(parts, no) {
+  const can = parts.filter(p => hasVoice(p.lang));
+  if (can.length && can.length < parts.length) sayDevice(can, no);
+  const lack = parts.some(p => p.lang === 'en' && !hasVoice('en')) ? '영어' : '한국어';
+  toast(`여기에는 ${lack} 음성이 없습니다. 이 페이지를 Chrome이나 Edge에서 열면 들을 수 있습니다.`);
 }
 const SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
 function spkBtn(e, enOnly) { return `<button class="spk" type="button" data-say="${esc(e.word)}"${enOnly ? ' data-en' : ''} aria-label="${enOnly ? '발음 듣기' : '발음과 뜻 듣기'}">${SPK}</button>`; }
@@ -641,7 +651,7 @@ $('btn-sound').addEventListener('click', () => {
 drawSound();
 
 function hushOther() {}
-function sayOther() { toast('이 기기에서 쓸 수 있는 영어 또는 한국어 음성이 없습니다.'); }
+function sayOther(parts, no) { noVoice(parts, no); }
 
 /* 단계 학습에서 새로 외운 단어를 플립카드의 남은 카드에서 뺀다 */
 function prune() {
